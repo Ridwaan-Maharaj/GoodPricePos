@@ -1,0 +1,274 @@
+/* CSS for Home component */
+.gp-home {
+    position: relative;
+    min-height: calc(100vh - 8.5rem);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 1rem;
+    padding: 2rem 1rem;
+}
+
+/* Subtle drifting ambient background orbs */
+.gp-bg-orb {
+    position: absolute;
+    border-radius: 999px;
+    filter: blur(65px);
+    opacity: 0.42;
+    pointer-events: none;
+    z-index: 0;
+    will-change: transform;
+}
+
+.gp-bg-orb-1 {
+    width: 340px;
+    height: 340px;
+    top: -60px;
+    left: -50px;
+    background: radial-gradient(circle, rgba(34, 197, 94, 0.55), rgba(16, 185, 129, 0.05));
+    animation: gpFloatOrbOne 14s ease-in-out infinite alternate;
+}
+
+.gp-bg-orb-2 {
+    width: 380px;
+    height: 380px;
+    bottom: -90px;
+    right: -60px;
+    background: radial-gradient(circle, rgba(59, 130, 246, 0.45), rgba(15, 23, 42, 0.04));
+    animation: gpFloatOrbTwo 18s ease-in-out infinite alternate;
+}
+
+/* Faint slow-drifting grid texture */
+.gp-bg-grid {
+    position: absolute;
+    inset: -48px;
+    background-image: linear-gradient(to right, rgba(15, 23, 42, 0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse at center, black 35%, transparent 80%);
+    pointer-events: none;
+    z-index: 0;
+    animation: gpGridDrift 24s linear infinite;
+}
+
+.gp-hero {
+    position: relative;
+    z-index: 1;
+    max-width: 680px;
+    width: 100%;
+    padding: 2.75rem 2rem;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(10px);
+    animation: gpCardEnter 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.gp-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.85rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #0f172a;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    margin-bottom: 1.25rem;
+}
+
+.gp-badge-pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #16a34a;
+    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55);
+    animation: gpPulseRing 2.2s infinite;
+}
+
+.gp-title {
+    font-size: clamp(2.6rem, 7vw, 4.25rem);
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    line-height: 1.05;
+    margin: 0 0 1rem;
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.65rem;
+}
+
+.gp-word {
+    display: inline-block;
+    color: #0f172a;
+    animation: gpWordReveal 0.75s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+}
+
+.gp-word-accent {
+    background: linear-gradient(120deg, #16a34a 0%, #0ea5e9 50%, #16a34a 100%);
+    background-size: 200% auto;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: gpWordReveal 0.75s cubic-bezier(0.16, 1, 0.3, 1) 0.22s both, gpShimmerText 5s ease-in-out 0.9s infinite;
+}
+
+.gp-subtitle {
+    max-width: 500px;
+    margin: 0 auto 2rem;
+    color: #475569;
+    font-size: 1.02rem;
+    line-height: 1.6;
+    animation: gpFadeUp 0.65s ease-out 0.3s both;
+}
+
+.gp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.85rem;
+    margin-bottom: 2rem;
+    animation: gpFadeUp 0.65s ease-out 0.4s both;
+}
+
+.gp-btn-primary {
+    box-shadow: 0 8px 20px -6px rgba(13, 110, 253, 0.45);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+    .gp-btn-primary:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 12px 24px -6px rgba(13, 110, 253, 0.55);
+    }
+
+.gp-highlights {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 1.25rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid #e2e8f0;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: #64748b;
+    animation: gpFadeUp 0.65s ease-out 0.48s both;
+}
+
+.gp-highlight-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.gp-highlight-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: #22c55e;
+}
+
+@keyframes gpCardEnter {
+    from {
+        opacity: 0;
+        transform: translateY(18px) scale(0.985);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes gpWordReveal {
+    from {
+        opacity: 0;
+        transform: translateY(22px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes gpFadeUp {
+    from {
+        opacity: 0;
+        transform: translateY(12px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes gpShimmerText {
+    0%, 100% {
+        background-position: 0% center;
+    }
+
+    50% {
+        background-position: 100% center;
+    }
+}
+
+@keyframes gpFloatOrbOne {
+    0% {
+        transform: translate(0, 0) scale(1);
+    }
+
+    100% {
+        transform: translate(55px, 35px) scale(1.12);
+    }
+}
+
+@keyframes gpFloatOrbTwo {
+    0% {
+        transform: translate(0, 0) scale(1);
+    }
+
+    100% {
+        transform: translate(-50px, -40px) scale(1.08);
+    }
+}
+
+@keyframes gpGridDrift {
+    from {
+        transform: translate3d(0, 0, 0);
+    }
+
+    to {
+        transform: translate3d(48px, 48px, 0);
+    }
+}
+
+@keyframes gpPulseRing {
+    0% {
+        box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55);
+    }
+
+    70% {
+        box-shadow: 0 0 0 7px rgba(22, 163, 74, 0);
+    }
+
+    100% {
+        box-shadow: 0 0 0 0 rgba(22, 163, 74, 0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .gp-bg-orb,
+    .gp-bg-grid,
+    .gp-hero,
+    .gp-badge-pulse,
+    .gp-word,
+    .gp-word-accent,
+    .gp-subtitle,
+    .gp-actions,
+    .gp-highlights {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+    }
+}

@@ -1,0 +1,126 @@
+﻿@inherits LayoutComponentBase
+@using GoodPricePos.Api.Sync
+@implements IDisposable
+@inject SyncStatusService SyncStatus
+
+<div class="pos-shell">
+    <aside class="pos-sidebar">
+        <div class="pos-brand">
+            <span class="pos-brand-dot"></span>
+            <div>
+                <div class="pos-brand-title">GoodPrice POS</div>
+                <div class="pos-brand-sub">Store &amp; Stock Console</div>
+            </div>
+        </div>
+        <NavMenu />
+    </aside>
+
+    <div class="pos-main">
+        <header class="pos-topbar">
+            <div class="pos-topbar-meta">Live Store Terminal</div>
+            <div class="d-flex align-items-center gap-2">
+                <div class="d-inline-flex align-items-center gap-2 px-2 py-1 rounded border bg-light small"
+                     title="@(_snap.LastError ?? (_snap.IsOnline ? "Cloud connected" : "Offline — changes queued locally"))">
+                    @if (!_snap.IsOnline)
+                    {
+                        <span style="color:#dc3545;">☁</span>
+                        <span>Offline</span>
+                    }
+                    else if (_snap.PendingCount > 0)
+                    {
+                        <span style="color:#d97706;">☁</span>
+                        <span>Syncing (@_snap.PendingCount)</span>
+                    }
+                    else
+                    {
+                        <span style="color:#198754;">☁</span>
+                        <span>Synced</span>
+                    }
+
+                    <span class="text-muted">
+                        @(_snap.LastSyncedUtc.HasValue
+                            ? _snap.LastSyncedUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                            : "Never")
+                    </span>
+                </div>
+
+                <button type="button"
+                        class="btn btn-sm btn-outline-secondary"
+                        @onclick="TriggerSyncNow"
+                        disabled="@_isSyncing">
+                    @(_isSyncing ? "Checking..." : (!string.IsNullOrEmpty(_feedback) ? _feedback : "Sync Now"))
+                </button>
+
+                <a class="pos-topbar-link" href="/stock">Stock Overview</a>
+            </div>
+        </header>
+
+        <main class="pos-content">
+            @Body
+        </main>
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="" class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>
+
+@code {
+    private SyncStatusSnapshot _snap = new(false, 0, null, null);
+    private bool _isSyncing;
+    private string? _feedback;
+    private CancellationTokenSource? _cts;
+
+    protected override void OnInitialized()
+    {
+        _snap = SyncStatus.GetSnapshot();
+        _cts = new CancellationTokenSource();
+        _ = PollStatusLoopAsync(_cts.Token);
+    }
+
+    private async Task PollStatusLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                _snap = SyncStatus.GetSnapshot();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal disposal when circuit closes
+        }
+    }
+
+    private async Task TriggerSyncNow()
+    {
+        _isSyncing = true;
+        _feedback = null;
+        try
+        {
+            SyncStatus.RequestSyncNow();
+            await Task.Delay(1200);
+            _snap = SyncStatus.GetSnapshot();
+            _feedback = _snap.LastError is null ? "Up to date" : "Check failed";
+            await InvokeAsync(StateHasChanged);
+            await Task.Delay(2000);
+            _feedback = null;
+        }
+        finally
+        {
+            _isSyncing = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+    }
+}

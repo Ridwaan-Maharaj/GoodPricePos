@@ -1,0 +1,292 @@
+﻿@page "/stock-report"
+@rendermode InteractiveServer
+@using System.Net.Http.Json
+@inject IHttpClientFactory HttpFactory
+@inject NavigationManager Nav
+
+<PageTitle>Consolidated Stock Report — GoodPrice POS</PageTitle>
+
+<div class="container-fluid py-3">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+            <h3 class="mb-0 fw-bold">Consolidated Stock Report</h3>
+            <small class="text-muted">
+                Received, sold, on-hand quantities, and retail stock valuation
+                @if (Report is not null)
+                {
+                    <span>• Generated @Report.GeneratedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</span>
+                }
+            </small>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()">Print Report</button>
+            <a href="sales-report" class="btn btn-sm btn-outline-primary">Sales Report</a>
+            <a href="stock" class="btn btn-sm btn-outline-dark">← Stock on Hand</a>
+        </div>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="pos-card p-3 mb-3">
+        <div class="row g-2 align-items-end">
+            <div class="col-12 col-md-5">
+                <label class="form-label small fw-semibold text-uppercase text-muted mb-1">Filter by Item</label>
+                <input type="search"
+                       class="form-control"
+                       placeholder="Search product name, SKU, barcode, or category..."
+                       value="@SearchQuery"
+                       @oninput="OnSearchInput" />
+            </div>
+            <div class="col-12 col-md-4">
+                <label class="form-label small fw-semibold text-uppercase text-muted mb-1">Stock Status</label>
+                <select class="form-select" @bind="StatusFilter">
+                    <option value="ALL">All Items</option>
+                    <option value="LOW">Low / Out of Stock (≤ 3)</option>
+                    <option value="OUT">Out of Stock (0)</option>
+                    <option value="OK">In Stock (&gt; 3)</option>
+                </select>
+            </div>
+            <div class="col-12 col-md-3 d-flex gap-2">
+                <button type="button" class="btn btn-primary flex-grow-1" disabled="@IsLoading" @onclick="LoadReportAsync">
+                    @(IsLoading ? "Refreshing..." : "Refresh")
+                </button>
+                @if (!string.IsNullOrWhiteSpace(SearchQuery) || StatusFilter != "ALL")
+                {
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ResetFilters">Clear</button>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <div class="alert alert-danger">@ErrorMessage</div>
+    }
+    else if (Report is null)
+    {
+        <div class="text-muted py-4">Loading consolidated stock report…</div>
+    }
+    else
+    {
+        var visible = FilteredItems;
+
+        <!-- Consolidated KPI Cards (reflect active filters) -->
+        <div class="row g-3 mb-3">
+            <div class="col-6 col-lg-2">
+                <div class="pos-card p-3 h-100">
+                    <div class="text-muted small">SKUs</div>
+                    <div class="fs-4 fw-bold pos-num">@visible.Count</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-2">
+                <div class="pos-card p-3 h-100">
+                    <div class="text-muted small">Total Received</div>
+                    <div class="fs-4 fw-bold pos-num">@visible.Sum(x => x.TotalReceived)</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-2">
+                <div class="pos-card p-3 h-100">
+                    <div class="text-muted small">Total Sold</div>
+                    <div class="fs-4 fw-bold pos-num text-primary">@visible.Sum(x => x.TotalSold)</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-2">
+                <div class="pos-card p-3 h-100">
+                    <div class="text-muted small">On Hand</div>
+                    <div class="fs-4 fw-bold pos-num text-success-emphasis">@visible.Sum(x => x.QuantityOnHand)</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-2">
+                <div class="pos-card p-3 h-100">
+                    <div class="text-muted small">Stock Retail Value</div>
+                    <div class="fs-5 fw-bold pos-num mt-1">R @visible.Sum(x => x.RetailStockValue).ToString("N2")</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-2">
+                <div class="pos-card p-3 h-100">
+                    <div class="text-muted small">Sales Revenue</div>
+                    <div class="fs-5 fw-bold pos-num text-success mt-1">R @visible.Sum(x => x.TotalSalesRevenue).ToString("N2")</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Consolidated Table -->
+        <div class="pos-card p-3 p-md-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <span class="fw-bold">Item Breakdown</span>
+                <span class="text-muted small pos-num">Showing @visible.Count items</span>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>SKU</th>
+                            <th>Item</th>
+                            <th>Category</th>
+                            <th class="text-end">Price</th>
+                            <th class="text-end">Received</th>
+                            <th class="text-end">Sold</th>
+                            <th class="text-end">On Hand</th>
+                            <th class="text-end">Stock Value</th>
+                            <th class="text-end">Sales Rev</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (visible.Count == 0)
+                        {
+                            <tr>
+                                <td colspan="9" class="text-center text-muted py-4">No items match the current filter.</td>
+                            </tr>
+                        }
+                        else
+                        {
+                            @foreach (var r in visible)
+                            {
+                                var qtyBadge = r.QuantityOnHand <= 0
+                                    ? "bg-danger-subtle text-danger-emphasis"
+                                    : r.QuantityOnHand <= 3
+                                        ? "bg-warning-subtle text-warning-emphasis"
+                                        : "bg-success-subtle text-success-emphasis";
+
+                                <tr>
+                                    <td class="fw-semibold pos-num">@r.InternalSku</td>
+                                    <td>
+                                        <div class="fw-medium">@r.Name</div>
+                                        @if (!string.IsNullOrWhiteSpace(r.Barcode))
+                                        {
+                                            <div class="text-muted small pos-num">@r.Barcode</div>
+                                        }
+                                    </td>
+                                    <td class="text-muted">@r.Category</td>
+                                    <td class="text-end pos-num">@(r.SellPrice?.ToString("N2") ?? "—")</td>
+                                    <td class="text-end pos-num">@r.TotalReceived</td>
+                                    <td class="text-end pos-num fw-medium">@r.TotalSold</td>
+                                    <td class="text-end">
+                                        <span class="badge rounded-pill px-2.5 py-1 pos-num @qtyBadge">
+                                            @r.QuantityOnHand
+                                        </span>
+                                    </td>
+                                    <td class="text-end pos-num">R @r.RetailStockValue.ToString("N2")</td>
+                                    <td class="text-end pos-num fw-semibold">R @r.TotalSalesRevenue.ToString("N2")</td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                    @if (visible.Count > 0)
+                    {
+                        <tfoot class="table-light fw-bold">
+                            <tr>
+                                <td colspan="4">TOTAL (@visible.Count SKUs)</td>
+                                <td class="text-end pos-num">@visible.Sum(x => x.TotalReceived)</td>
+                                <td class="text-end pos-num">@visible.Sum(x => x.TotalSold)</td>
+                                <td class="text-end pos-num">@visible.Sum(x => x.QuantityOnHand)</td>
+                                <td class="text-end pos-num">R @visible.Sum(x => x.RetailStockValue).ToString("N2")</td>
+                                <td class="text-end pos-num">R @visible.Sum(x => x.TotalSalesRevenue).ToString("N2")</td>
+                            </tr>
+                        </tfoot>
+                    }
+                </table>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private ConsolidatedReportDto? Report { get; set; }
+    private string SearchQuery { get; set; } = string.Empty;
+    private string StatusFilter { get; set; } = "ALL";
+    private bool IsLoading { get; set; }
+    private string? ErrorMessage { get; set; }
+
+    private List<ConsolidatedItemDto> FilteredItems
+    {
+        get
+        {
+            if (Report?.Items is null) return new List<ConsolidatedItemDto>();
+
+            IEnumerable<ConsolidatedItemDto> query = Report.Items;
+
+            if (!string.IsNullOrWhiteSpace(SearchQuery))
+            {
+                var term = SearchQuery.Trim();
+                query = query.Where(x =>
+                    x.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    x.InternalSku.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (x.Barcode is not null && x.Barcode.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    x.Category.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+
+            query = StatusFilter switch
+            {
+                "LOW" => query.Where(x => x.QuantityOnHand <= 3),
+                "OUT" => query.Where(x => x.QuantityOnHand <= 0),
+                "OK" => query.Where(x => x.QuantityOnHand > 3),
+                _ => query
+            };
+
+            return query.ToList();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadReportAsync();
+    }
+
+    private void OnSearchInput(ChangeEventArgs e)
+    {
+        SearchQuery = e.Value?.ToString() ?? string.Empty;
+    }
+
+    private void ResetFilters()
+    {
+        SearchQuery = string.Empty;
+        StatusFilter = "ALL";
+    }
+
+    private async Task LoadReportAsync()
+    {
+        IsLoading = true;
+        ErrorMessage = null;
+
+        try
+        {
+            var client = HttpFactory.CreateClient("local");
+            var uri = Nav.ToAbsoluteUri("api/stock/report");
+            Report = await client.GetFromJsonAsync<ConsolidatedReportDto>(uri);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Could not load consolidated stock report: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private sealed record ConsolidatedReportDto(
+        DateTime GeneratedUtc,
+        int TotalSkus,
+        int TotalReceived,
+        int TotalSold,
+        int TotalOnHand,
+        int LowOrOutCount,
+        decimal TotalRetailStockValue,
+        decimal TotalSalesRevenue,
+        List<ConsolidatedItemDto> Items);
+
+    private sealed record ConsolidatedItemDto(
+        int Id,
+        string InternalSku,
+        string? Barcode,
+        string Name,
+        string Category,
+        decimal? SellPrice,
+        int TotalReceived,
+        int TotalSold,
+        int QuantityOnHand,
+        decimal RetailStockValue,
+        decimal TotalSalesRevenue,
+        DateTime LastMovementUtc);
+}

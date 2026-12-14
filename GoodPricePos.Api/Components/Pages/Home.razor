@@ -1,0 +1,269 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@using System.Net.Http.Json
+@inject IHttpClientFactory HttpFactory
+@inject NavigationManager Nav
+
+<PageTitle>Good Price — POS</PageTitle>
+
+<div class="gp-home">
+    <div class="gp-bg-orb gp-bg-orb-1" aria-hidden="true"></div>
+    <div class="gp-bg-orb gp-bg-orb-2" aria-hidden="true"></div>
+    <div class="gp-bg-grid" aria-hidden="true"></div>
+
+    <div class="gp-home-stack">
+        <section class="gp-hero pos-card">
+            <div class="gp-badge">
+                <span class="gp-badge-pulse"></span>
+                <span>Point of Sale &amp; Stock Sync</span>
+            </div>
+
+            <h1 class="gp-title">
+                <span class="gp-word">Good</span>
+                <span class="gp-word gp-word-accent">Price</span>
+            </h1>
+
+            <p class="gp-subtitle">
+                Fast counter checkout and real-time stock visibility synced directly with your mobile barcode scans.
+            </p>
+
+            <div class="gp-actions">
+                <a class="btn btn-primary btn-lg gp-btn-primary" href="sales">
+                    Open Point of Sale
+                </a>
+                <a class="btn btn-outline-secondary btn-lg" href="stock">
+                    View Live Stock
+                </a>
+            </div>
+
+            <div class="gp-highlights">
+                <div class="gp-highlight-item">
+                    <span class="gp-highlight-dot"></span>
+                    <span>2s Silent Stock Refresh</span>
+                </div>
+                <div class="gp-highlight-item">
+                    <span class="gp-highlight-dot"></span>
+                    <span>Mobile Scan Receiving</span>
+                </div>
+                <div class="gp-highlight-item">
+                    <span class="gp-highlight-dot"></span>
+                    <span>Instant Receipt Checkout</span>
+                </div>
+            </div>
+        </section>
+
+        <section class="gp-reports-grid" aria-label="Store Reports">
+            <a href="sales-report" class="gp-report-link">
+                <div class="pos-card gp-report-card">
+                    <div class="gp-report-top">
+                        <span class="gp-report-eyebrow">Sales Analytics</span>
+                        @if (_todayRevenue is not null)
+                        {
+                            <span class="gp-report-pill pos-num">Today: R @_todayRevenue.Value.ToString("N2")</span>
+                        }
+                    </div>
+                    <h2 class="gp-report-title">Sales Report</h2>
+                    <p class="gp-report-desc">
+                        Track daily or custom-period takings, receipt counts, and sold items with live product search.
+                    </p>
+                    <div class="gp-report-footer">
+                        <span class="pos-num">
+                            @if (_todaySalesCount is not null)
+                            {
+                                <span>@_todaySalesCount sales today</span>
+                            }
+                            else
+                            {
+                                <span>View Sales Report</span>
+                            }
+                        </span>
+                        <span aria-hidden="true">→</span>
+                    </div>
+                </div>
+            </a>
+
+            <a href="stock-report" class="gp-report-link">
+                <div class="pos-card gp-report-card">
+                    <div class="gp-report-top">
+                        <span class="gp-report-eyebrow gp-eyebrow-stock">Inventory Audit</span>
+                        @if (_lowStockCount is not null)
+                        {
+                            <span class="gp-report-pill gp-pill-stock pos-num">
+                                @_lowStockCount Low / Out
+                            </span>
+                        }
+                    </div>
+                    <h2 class="gp-report-title">Consolidated Stock Report</h2>
+                    <p class="gp-report-desc">
+                        Inspect received, sold, and on-hand stock with retail valuation and item or status filters.
+                    </p>
+                    <div class="gp-report-footer gp-footer-stock">
+                        <span class="pos-num">
+                            @if (_stockRetailValue is not null)
+                            {
+                                <span>Stock value: R @_stockRetailValue.Value.ToString("N2")</span>
+                            }
+                            else
+                            {
+                                <span>View Stock Report</span>
+                            }
+                        </span>
+                        <span aria-hidden="true">→</span>
+                    </div>
+                </div>
+            </a>
+        </section>
+    </div>
+</div>
+
+<style>
+    .gp-home-stack {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        max-width: 920px;
+        display: flex;
+        flex-direction: column;
+        gap: 1.25rem;
+    }
+
+        .gp-home-stack .gp-hero {
+            max-width: 100%;
+        }
+
+    .gp-reports-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1.25rem;
+    }
+
+    .gp-report-link {
+        text-decoration: none;
+        color: inherit;
+        display: block;
+    }
+
+    .gp-report-card {
+        height: 100%;
+        padding: 1.35rem 1.5rem;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 0.75rem;
+        transition: transform 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .gp-report-link:hover .gp-report-card {
+        transform: translateY(-3px);
+        box-shadow: 0 14px 30px rgba(15, 23, 42, 0.1);
+    }
+
+    .gp-report-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+
+    .gp-report-eyebrow {
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--bs-primary);
+    }
+
+    .gp-eyebrow-stock {
+        color: #b45309;
+    }
+
+    .gp-report-pill {
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 0.2rem 0.6rem;
+        border-radius: 999px;
+        background: rgba(13, 110, 253, 0.1);
+        color: var(--bs-primary);
+    }
+
+    .gp-pill-stock {
+        background: rgba(245, 158, 11, 0.14);
+        color: #92400e;
+    }
+
+    .gp-report-title {
+        margin: 0;
+        font-size: 1.2rem;
+        font-weight: 700;
+    }
+
+    .gp-report-desc {
+        margin: 0;
+        font-size: 0.9rem;
+        color: var(--bs-secondary-color);
+        line-height: 1.45;
+    }
+
+    .gp-report-footer {
+        padding-top: 0.75rem;
+        border-top: 1px solid rgba(15, 23, 42, 0.08);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: var(--bs-primary);
+    }
+
+    .gp-footer-stock {
+        color: #92400e;
+    }
+
+    @@media (max-width: 767.98px) {
+        .gp-reports-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+
+@code {
+    private decimal? _todayRevenue;
+    private int? _todaySalesCount;
+    private int? _lowStockCount;
+    private decimal? _stockRetailValue;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var http = HttpFactory.CreateClient("local");
+            var today = DateOnly.FromDateTime(DateTime.Now);
+
+            var salesTask = http.GetFromJsonAsync<HomeSalesSummary>(
+                Nav.ToAbsoluteUri($"api/sales/report?from={today:yyyy-MM-dd}&to={today:yyyy-MM-dd}"));
+            var stockTask = http.GetFromJsonAsync<HomeStockSummary>(
+                Nav.ToAbsoluteUri("api/stock/report"));
+
+            await Task.WhenAll(salesTask, stockTask);
+
+            if (salesTask.Result is not null)
+            {
+                _todayRevenue = salesTask.Result.TotalRevenue;
+                _todaySalesCount = salesTask.Result.SalesCount;
+            }
+
+            if (stockTask.Result is not null)
+            {
+                _lowStockCount = stockTask.Result.LowOrOutCount;
+                _stockRetailValue = stockTask.Result.TotalRetailStockValue;
+            }
+        }
+        catch
+        {
+            // Keep report cards clickable even if snapshot calls are unavailable
+        }
+    }
+
+    private sealed record HomeSalesSummary(int SalesCount, decimal TotalRevenue);
+    private sealed record HomeStockSummary(int LowOrOutCount, decimal TotalRetailStockValue);
+}

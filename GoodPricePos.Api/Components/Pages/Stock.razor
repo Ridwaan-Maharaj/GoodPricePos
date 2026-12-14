@@ -1,0 +1,584 @@
+﻿@page "/stock"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@using System.Globalization
+@using System.Net.Http.Json
+@using System.Text.Json
+@using GoodPricePos.Api.Contracts
+@inject IHttpClientFactory HttpFactory
+@inject NavigationManager Nav
+
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+    <div>
+        <h3 class="mb-1 fw-bold">Stock on Hand</h3>
+        <div class="text-muted small">Real-time inventory from receiving scans and POS sales</div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <a href="sales-report" class="btn btn-sm btn-outline-primary">Sales Report</a>
+        <span class="pos-live-pill">
+            <span class="pos-live-dot"></span>
+            Live • 2s (#@_pollCount)
+        </span>
+        @if (_lastSyncedUtc is not null)
+        {
+            <span class="text-muted small pos-num">Synced @_lastSyncedUtc.Value.ToLocalTime().ToString("HH:mm:ss")</span>
+        }
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_pollError))
+{
+    <div class="alert alert-warning py-2 px-3 mb-3 small">
+        Notice: @_pollError
+    </div>
+}
+
+<div class="row g-3 mb-4">
+    <div class="col-sm-4">
+        <div class="pos-card p-3">
+            <div class="text-muted small">Total SKUs</div>
+            <div class="fs-4 fw-bold pos-num">@(_rows?.Count ?? 0)</div>
+        </div>
+    </div>
+    <div class="col-sm-4">
+        <div class="pos-card p-3">
+            <div class="text-muted small">Units on Hand</div>
+            <div class="fs-4 fw-bold pos-num">@(_rows?.Sum(x => x.QuantityOnHand) ?? 0)</div>
+        </div>
+    </div>
+    <div class="col-sm-4">
+        <div class="pos-card p-3">
+            <div class="text-muted small">Low / Out of Stock (≤ 3)</div>
+            <div class="fs-4 fw-bold pos-num text-warning-emphasis">@(_rows?.Count(x => x.QuantityOnHand <= 3) ?? 0)</div>
+        </div>
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_filter))
+{
+    var filteredList = FilteredRowsList;
+    var filteredOnHand = filteredList.Sum(x => x.QuantityOnHand);
+    var filteredSold = filteredList.Sum(x => GetSoldForItem(x));
+    var filteredLow = filteredList.Count(x => x.QuantityOnHand <= 3);
+
+    <div class="pos-card p-3 mb-3 border-start border-4 border-primary">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <div class="fw-semibold small text-uppercase text-primary">
+                Filter Summary: "@_filter.Trim()"
+            </div>
+            <button type="button" class="btn btn-sm btn-link p-0 text-decoration-none" @onclick="ClearFilter">
+                Clear filter
+            </button>
+        </div>
+        <div class="row g-2 text-center text-sm-start">
+            <div class="col-6 col-md-3">
+                <div class="text-muted small">Matching SKUs</div>
+                <div class="fs-5 fw-bold pos-num">@filteredList.Count</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="text-muted small">On Hand</div>
+                <div class="fs-5 fw-bold pos-num text-success-emphasis">@filteredOnHand</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="text-muted small">Units Sold</div>
+                <div class="fs-5 fw-bold pos-num text-primary">@filteredSold</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="text-muted small">Low / Out (≤ 3)</div>
+                <div class="fs-5 fw-bold pos-num text-warning-emphasis">@filteredLow</div>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="pos-card p-3 p-md-4">
+    <div class="row g-2 align-items-center justify-content-between mb-3">
+        <div class="col-md-5">
+            <input type="search"
+                   class="form-control"
+                   placeholder="Filter by name, barcode, SKU, or category…"
+                   value="@_filter"
+                   @oninput="OnFilterInput" />
+        </div>
+        <div class="col-md-auto d-flex align-items-center gap-3">
+            <label class="d-flex align-items-center gap-2 text-muted small mb-0">
+                <span>Rows</span>
+                <select class="form-select form-select-sm w-auto" value="@_pageSize" @onchange="OnPageSizeChanged">
+                    <option value="10">10</option>
+                    <option value="15">15</option>
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                </select>
+            </label>
+            <span class="text-muted small pos-num">
+                Showing @PagedRows.Count of @FilteredRowsList.Count items
+            </span>
+        </div>
+    </div>
+
+    @if (_rows is null)
+    {
+        <div class="text-muted py-4">Loading inventory…</div>
+    }
+    else if (FilteredRowsList.Count == 0)
+    {
+        <div class="text-muted py-4">No matching stock items found.</div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>SKU</th>
+                        <th>Barcode</th>
+                        <th>Item</th>
+                        <th>Category</th>
+                        <th class="text-end">Sell Price</th>
+                        <th class="text-end">On Hand</th>
+                        <th class="text-end">Sold</th>
+                        <th>Last Movement</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in PagedRows)
+                    {
+                        var qtyBadge = r.QuantityOnHand <= 0
+                            ? "bg-danger-subtle text-danger-emphasis"
+                            : r.QuantityOnHand <= 3
+                                ? "bg-warning-subtle text-warning-emphasis"
+                                : "bg-success-subtle text-success-emphasis";
+
+                        <tr>
+                            <td class="fw-semibold pos-num">@r.InternalSku</td>
+                            <td class="text-muted pos-num">@(r.Barcode ?? "—")</td>
+                            <td class="fw-medium">@r.Name</td>
+                            <td class="text-muted">@(r.Category ?? "General")</td>
+                            <td class="text-end pos-num" style="min-width: 10.5rem;">
+                                @if (_editingId == r.Id)
+                                {
+                                    <div class="input-group input-group-sm justify-content-end">
+                                        <input type="number"
+                                               step="0.01"
+                                               min="0"
+                                               class="form-control form-control-sm text-end pos-num"
+                                               style="max-width: 6.5rem;"
+                                               @bind="_editPriceText"
+                                               @onkeydown="e => OnEditPriceKeyAsync(r, e)"
+                                               disabled="@_savingPrice" />
+                                        <button type="button"
+                                                class="btn btn-success"
+                                                title="Save price"
+                                                disabled="@_savingPrice"
+                                                @onclick="() => SavePriceAsync(r)">
+                                            ✓
+                                        </button>
+                                        <button type="button"
+                                                class="btn btn-outline-secondary"
+                                                title="Cancel"
+                                                disabled="@_savingPrice"
+                                                @onclick="CancelEditPrice">
+                                            ✕
+                                        </button>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <button type="button"
+                                            class="btn btn-link btn-sm p-0 text-decoration-none pos-num fw-medium"
+                                            title="Click to edit sell price"
+                                            @onclick="() => BeginEditPrice(r)">
+                                        @(r.SellPrice?.ToString("0.00") ?? "—")
+                                    </button>
+                                }
+                            </td>
+                            <td class="text-end">
+                                <span class="badge rounded-pill px-2.5 py-1 pos-num @qtyBadge">
+                                    @r.QuantityOnHand
+                                </span>
+                            </td>
+                            <td class="text-end pos-num fw-medium">@GetSoldForItem(r)</td>
+                            <td class="text-muted small pos-num">@r.LastMovementUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-3 border-top">
+            <div class="text-muted small pos-num">
+                Page @_currentPage of @TotalPages
+            </div>
+            <div class="btn-group btn-group-sm" role="group">
+                <button type="button"
+                        class="btn btn-outline-secondary"
+                        disabled="@(_currentPage <= 1)"
+                        @onclick="PrevPage">
+                    Previous
+                </button>
+                <button type="button"
+                        class="btn btn-outline-secondary"
+                        disabled="@(_currentPage >= TotalPages)"
+                        @onclick="NextPage">
+                    Next
+                </button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private List<StockRow>? _rows;
+    private Dictionary<string, int> _soldByName = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<int, int> _soldById = new();
+    private string _filter = "";
+    private int _pageSize = 15;
+    private int _currentPage = 1;
+    private DateTime? _lastSyncedUtc;
+    private string? _pollError;
+    private int _pollCount;
+    private CancellationTokenSource? _cts;
+    private Task? _pollTask;
+    private int _isFetching;
+
+    private int? _editingId;
+    private string _editPriceText = "";
+    private bool _savingPrice;
+
+    private static bool LooksLikeJson(string body)
+    {
+        var trimmed = body.TrimStart();
+        return trimmed.StartsWith('{') || trimmed.StartsWith('[');
+    }
+
+    private List<StockRow> FilteredRowsList
+    {
+        get
+        {
+            if (_rows is null) return new List<StockRow>();
+            if (string.IsNullOrWhiteSpace(_filter)) return _rows;
+
+            var term = _filter.Trim();
+            return _rows.Where(x =>
+                x.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                x.InternalSku.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                (x.Barcode is not null && x.Barcode.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                (x.Category is not null && x.Category.Contains(term, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+    }
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(FilteredRowsList.Count / (double)_pageSize));
+
+    private List<StockRow> PagedRows
+    {
+        get
+        {
+            var safePage = Math.Clamp(_currentPage, 1, TotalPages);
+            return FilteredRowsList
+                .Skip((safePage - 1) * _pageSize)
+                .Take(_pageSize)
+                .ToList();
+        }
+    }
+
+    private int GetSoldForItem(string itemName) =>
+        _soldByName.TryGetValue(itemName.Trim(), out var qty) ? qty : 0;
+
+    private int GetSoldForItem(StockRow row)
+    {
+        if (_soldById.TryGetValue(row.Id, out var byId))
+            return byId;
+
+        return GetSoldForItem(row.Name);
+    }
+
+    private void OnFilterInput(ChangeEventArgs e)
+    {
+        _filter = e.Value?.ToString() ?? "";
+        _currentPage = 1;
+    }
+
+    private void ClearFilter()
+    {
+        _filter = "";
+        _currentPage = 1;
+    }
+
+    private void OnPageSizeChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var parsed) && parsed > 0)
+        {
+            _pageSize = parsed;
+            _currentPage = 1;
+        }
+    }
+
+    private void PrevPage()
+    {
+        if (_currentPage > 1) _currentPage--;
+    }
+
+    private void NextPage()
+    {
+        if (_currentPage < TotalPages) _currentPage++;
+    }
+
+    private void BeginEditPrice(StockRow row)
+    {
+        _editingId = row.Id;
+        _editPriceText = row.SellPrice?.ToString("0.00") ?? "";
+        _pollError = null;
+    }
+
+    private void CancelEditPrice()
+    {
+        _editingId = null;
+        _editPriceText = "";
+    }
+
+    private async Task OnEditPriceKeyAsync(StockRow row, KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await SavePriceAsync(row);
+        else if (e.Key == "Escape")
+            CancelEditPrice();
+    }
+
+    private async Task SavePriceAsync(StockRow row)
+    {
+        if (_savingPrice) return;
+
+        decimal? parsedPrice = null;
+        var trimmed = _editPriceText.Trim();
+
+        if (!string.IsNullOrEmpty(trimmed))
+        {
+            if (!decimal.TryParse(trimmed, NumberStyles.Any, CultureInfo.CurrentCulture, out var val) &&
+                !decimal.TryParse(trimmed, NumberStyles.Any, CultureInfo.InvariantCulture, out val))
+            {
+                _pollError = "Invalid sell price format.";
+                return;
+            }
+
+            if (val < 0m)
+            {
+                _pollError = "Sell price cannot be negative.";
+                return;
+            }
+
+            parsedPrice = Math.Round(val, 2);
+        }
+
+        _savingPrice = true;
+        try
+        {
+            var http = HttpFactory.CreateClient("local");
+            var uri = Nav.ToAbsoluteUri($"api/stock/{row.Id}/price");
+            using var resp = await http.PutAsJsonAsync(uri, new { SellPrice = parsedPrice });
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                _pollError = $"Failed to update price (HTTP {(int)resp.StatusCode}).";
+                return;
+            }
+
+            _editingId = null;
+            _editPriceText = "";
+            _pollError = null;
+            await PollStockAsync(forceRender: true, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _pollError = $"Price update error: {ex.Message}";
+        }
+        finally
+        {
+            _savingPrice = false;
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await PollStockAsync(forceRender: true, CancellationToken.None);
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender || _pollTask is not null) return;
+
+        _cts = new CancellationTokenSource();
+        _pollTask = RunSilentLoopAsync(_cts.Token);
+    }
+
+    private async Task RunSilentLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                await PollStockAsync(forceRender: false, ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on component disposal
+        }
+    }
+
+    private async Task PollStockAsync(bool forceRender, CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref _isFetching, 1) == 1) return;
+
+        try
+        {
+            var http = HttpFactory.CreateClient("local");
+            var stockUri = Nav.ToAbsoluteUri("api/stock");
+
+            using var resp = await http.GetAsync(stockUri, ct);
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                _pollError = $"HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}) from {stockUri}";
+                if (!ct.IsCancellationRequested)
+                    await InvokeAsync(StateHasChanged);
+                return;
+            }
+
+            var rawBody = await resp.Content.ReadAsStringAsync(ct);
+            if (!LooksLikeJson(rawBody))
+            {
+                var preview = rawBody.Length > 120 ? rawBody[..120] : rawBody;
+                _pollError = $"Non-JSON response from api/stock: \"{preview}\"";
+                if (!ct.IsCancellationRequested)
+                    await InvokeAsync(StateHasChanged);
+                return;
+            }
+
+            var fresh = JsonSerializer.Deserialize<List<StockRow>>(rawBody, JsonOptions);
+            if (fresh is null) return;
+
+            _rows = fresh;
+            _lastSyncedUtc = DateTime.UtcNow;
+            if (_editingId is null)
+                _pollError = null;
+            _pollCount++;
+
+            if (_currentPage > TotalPages)
+                _currentPage = TotalPages;
+
+            if (_pollCount == 1 || _pollCount % 5 == 0)
+            {
+                await RefreshSoldCountsAsync(http, ct);
+            }
+
+            if (!ct.IsCancellationRequested)
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation during navigation/teardown
+        }
+        catch (Exception ex)
+        {
+            _pollError = $"{ex.GetType().Name}: {ex.Message}";
+            if (!ct.IsCancellationRequested)
+                await InvokeAsync(StateHasChanged);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isFetching, 0);
+        }
+    }
+
+    private async Task RefreshSoldCountsAsync(HttpClient http, CancellationToken ct)
+    {
+        try
+        {
+            var from = DateOnly.FromDateTime(DateTime.Now).AddDays(-365);
+            var to = DateOnly.FromDateTime(DateTime.Now);
+            var reportUri = Nav.ToAbsoluteUri($"api/sales/report?from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}");
+            using var resp = await http.GetAsync(reportUri, ct);
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                if (_editingId is null)
+                    _pollError = $"Sold counts unavailable: HTTP {(int)resp.StatusCode} from api/sales/report";
+                return;
+            }
+
+            var rawReport = await resp.Content.ReadAsStringAsync(ct);
+            if (!LooksLikeJson(rawReport))
+            {
+                var preview = rawReport.Length > 120 ? rawReport[..120] : rawReport;
+                if (_editingId is null)
+                    _pollError = $"Non-JSON response from api/sales/report: \"{preview}\"";
+                return;
+            }
+
+            var report = JsonSerializer.Deserialize<SoldReportPayload>(rawReport, JsonOptions);
+            if (report?.Items is not null)
+            {
+                var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                var byId = new Dictionary<int, int>();
+
+                foreach (var item in report.Items)
+                {
+                    if (item.StockItemId.HasValue && item.StockItemId.Value > 0)
+                    {
+                        byId[item.StockItemId.Value] = byId.TryGetValue(item.StockItemId.Value, out var existingIdQty)
+                            ? existingIdQty + item.QuantitySold
+                            : item.QuantitySold;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(item.Name))
+                    {
+                        var key = item.Name.Trim();
+                        byName[key] = byName.TryGetValue(key, out var existingNameQty)
+                            ? existingNameQty + item.QuantitySold
+                            : item.QuantitySold;
+                    }
+                }
+
+                _soldByName = byName;
+                _soldById = byId;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation during teardown
+        }
+        catch (Exception ex)
+        {
+            if (_editingId is null)
+                _pollError = $"Sold counts error: {ex.Message}";
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_cts is not null)
+        {
+            await _cts.CancelAsync();
+            _cts.Dispose();
+            _cts = null;
+        }
+
+        if (_pollTask is not null)
+        {
+            try { await _pollTask; } catch { /* ignored */ }
+            _pollTask = null;
+        }
+    }
+
+    private sealed record SoldReportPayload(List<SoldReportItem>? Items);
+    private sealed record SoldReportItem(int? StockItemId, string? Name, int QuantitySold);
+}

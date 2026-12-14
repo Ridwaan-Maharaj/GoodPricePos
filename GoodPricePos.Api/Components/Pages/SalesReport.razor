@@ -1,0 +1,290 @@
+﻿@page "/sales-report"
+@rendermode InteractiveServer
+@using System.Net.Http.Json
+@using System.Text.Json
+@inject IHttpClientFactory HttpFactory
+@inject NavigationManager Nav
+
+<PageTitle>Sales Report — GoodPrice POS</PageTitle>
+
+<div class="container-fluid py-3">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+            <h3 class="mb-0 fw-bold">Sales Report</h3>
+            <small class="text-muted">Showing @FromDate.ToString("yyyy-MM-dd") to @ToDate.ToString("yyyy-MM-dd")</small>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="btn-group btn-group-sm" role="group">
+                <button type="button" class="btn btn-outline-primary" @onclick="SetToday">Today</button>
+                <button type="button" class="btn btn-outline-secondary" @onclick="SetYesterday">Yesterday</button>
+                <button type="button" class="btn btn-outline-secondary" @onclick="SetLast7Days">Last 7 Days</button>
+                <button type="button" class="btn btn-outline-secondary" @onclick="SetThisMonth">This Month</button>
+            </div>
+            <a href="stock" class="btn btn-sm btn-outline-dark">← Stock on Hand</a>
+        </div>
+    </div>
+
+    <!-- Filter & Search Bar -->
+    <div class="card shadow-sm border-0 mb-3">
+        <div class="card-body">
+            <div class="row g-2 align-items-end">
+                <div class="col-12 col-sm-3">
+                    <label class="form-label small fw-semibold text-uppercase text-muted mb-1">From</label>
+                    <input type="date" class="form-control" @bind="FromDate" />
+                </div>
+                <div class="col-12 col-sm-3">
+                    <label class="form-label small fw-semibold text-uppercase text-muted mb-1">To</label>
+                    <input type="date" class="form-control" @bind="ToDate" />
+                </div>
+                <div class="col-12 col-sm-4">
+                    <label class="form-label small fw-semibold text-uppercase text-muted mb-1">Search Product</label>
+                    <input type="search"
+                           class="form-control"
+                           placeholder="Filter by product name..."
+                           @bind="SearchQuery"
+                           @bind:event="oninput" />
+                </div>
+                <div class="col-12 col-sm-2 d-grid">
+                    <button type="button" class="btn btn-primary" disabled="@IsLoading" @onclick="LoadReportAsync">
+                        @(IsLoading ? "Loading..." : "Search")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <div class="alert alert-danger">@ErrorMessage</div>
+    }
+    else if (Report is null)
+    {
+        <div class="text-muted py-4">@(IsLoading ? "Loading sales report..." : "No report loaded.")</div>
+    }
+    else
+    {
+        var allItems = Report.Items ?? new List<SalesReportItemDto>();
+        var filteredItems = string.IsNullOrWhiteSpace(SearchQuery)
+            ? allItems
+            : allItems.Where(i => (i.Name ?? string.Empty).Contains(SearchQuery.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        var receipts = Report.Receipts ?? new List<SalesReportReceiptDto>();
+        var displayUnitsSold = Report.UnitsSold > 0 ? Report.UnitsSold : allItems.Sum(i => i.QuantitySold);
+        var displayRevenue = Report.TotalRevenue > 0m ? Report.TotalRevenue : allItems.Sum(i => i.Revenue);
+        var displaySalesCount = Report.SalesCount > 0 ? Report.SalesCount : receipts.Count;
+
+        <!-- KPI Cards -->
+        <div class="row g-3 mb-3">
+            <div class="col-12 col-md-4">
+                <div class="card shadow-sm border-0 h-100">
+                    <div class="card-body">
+                        <div class="text-muted small text-uppercase fw-semibold">Total Sales</div>
+                        <div class="fs-3 fw-bold text-success mt-1">R @displayRevenue.ToString("N2")</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-4">
+                <div class="card shadow-sm border-0 h-100">
+                    <div class="card-body">
+                        <div class="text-muted small text-uppercase fw-semibold">Transactions</div>
+                        <div class="fs-3 fw-bold mt-1">@displaySalesCount</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-4">
+                <div class="card shadow-sm border-0 h-100">
+                    <div class="card-body">
+                        <div class="text-muted small text-uppercase fw-semibold">Units Sold</div>
+                        <div class="fs-3 fw-bold mt-1">@displayUnitsSold</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Product Breakdown + Recent Receipts -->
+        <div class="row g-3">
+            <div class="col-12 col-lg-7">
+                <div class="card shadow-sm border-0">
+                    <div class="card-header bg-transparent fw-bold">Sales by Product</div>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Product</th>
+                                    <th class="text-end">Qty Sold</th>
+                                    <th class="text-end">Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if (filteredItems.Count == 0)
+                                {
+                                    <tr>
+                                        <td colspan="3" class="text-center text-muted py-4">No sales found for this period.</td>
+                                    </tr>
+                                }
+                                else
+                                {
+                                    @foreach (var item in filteredItems)
+                                    {
+                                        <tr>
+                                            <td class="fw-semibold">@item.Name</td>
+                                            <td class="text-end">@item.QuantitySold</td>
+                                            <td class="text-end fw-semibold">R @item.Revenue.ToString("N2")</td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-lg-5">
+                <div class="card shadow-sm border-0">
+                    <div class="card-header bg-transparent fw-bold">Receipts (@receipts.Count)</div>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>#</th>
+                                    <th>Time</th>
+                                    <th class="text-end">Items</th>
+                                    <th class="text-end">Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if (receipts.Count == 0)
+                                {
+                                    <tr>
+                                        <td colspan="4" class="text-center text-muted py-4">No receipts in range.</td>
+                                    </tr>
+                                }
+                                else
+                                {
+                                    @foreach (var r in receipts)
+                                    {
+                                        var occurred = r.OccurredLocal != default
+                                            ? r.OccurredLocal
+                                            : r.OccurredUtc.ToLocalTime();
+
+                                        <tr>
+                                            <td>#@r.Id</td>
+                                            <td>@occurred.ToString("yyyy-MM-dd HH:mm")</td>
+                                            <td class="text-end">@r.ItemCount</td>
+                                            <td class="text-end fw-semibold">R @r.Total.ToString("N2")</td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private DateOnly FromDate { get; set; } = DateOnly.FromDateTime(DateTime.Now);
+    private DateOnly ToDate { get; set; } = DateOnly.FromDateTime(DateTime.Now);
+    private string SearchQuery { get; set; } = string.Empty;
+    private bool IsLoading { get; set; }
+    private string? ErrorMessage { get; set; }
+    private SalesReportDto? Report { get; set; }
+
+    private static bool LooksLikeJson(string body)
+    {
+        var trimmed = body.TrimStart();
+        return trimmed.StartsWith('{') || trimmed.StartsWith('[');
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadReportAsync();
+    }
+
+    private async Task SetToday()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        FromDate = today;
+        ToDate = today;
+        await LoadReportAsync();
+    }
+
+    private async Task SetYesterday()
+    {
+        var y = DateOnly.FromDateTime(DateTime.Now.AddDays(-1));
+        FromDate = y;
+        ToDate = y;
+        await LoadReportAsync();
+    }
+
+    private async Task SetLast7Days()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        FromDate = today.AddDays(-6);
+        ToDate = today;
+        await LoadReportAsync();
+    }
+
+    private async Task SetThisMonth()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        FromDate = new DateOnly(today.Year, today.Month, 1);
+        ToDate = today;
+        await LoadReportAsync();
+    }
+
+    private async Task LoadReportAsync()
+    {
+        IsLoading = true;
+        ErrorMessage = null;
+
+        try
+        {
+            var client = HttpFactory.CreateClient("local");
+            var relative = $"api/sales/report?from={FromDate:yyyy-MM-dd}&to={ToDate:yyyy-MM-dd}";
+            if (!string.IsNullOrWhiteSpace(SearchQuery))
+                relative += $"&q={Uri.EscapeDataString(SearchQuery.Trim())}";
+
+            var targetUri = Nav.ToAbsoluteUri(relative);
+            using var resp = await client.GetAsync(targetUri);
+            var body = await resp.Content.ReadAsStringAsync();
+
+            if (!resp.IsSuccessStatusCode || !LooksLikeJson(body))
+            {
+                var preview = string.IsNullOrWhiteSpace(body)
+                    ? "(empty response)"
+                    : (body.Length > 160 ? body[..160] + "…" : body);
+                ErrorMessage = $"Could not load sales report (HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}): {preview}";
+                return;
+            }
+
+            Report = JsonSerializer.Deserialize<SalesReportDto>(body, JsonOptions);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Could not load sales report: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private sealed record SalesReportDto(
+        DateOnly From,
+        DateOnly To,
+        int SalesCount,
+        int UnitsSold,
+        decimal TotalRevenue,
+        List<SalesReportItemDto>? Items,
+        List<SalesReportReceiptDto>? Receipts);
+
+    private sealed record SalesReportItemDto(string Name, int QuantitySold, decimal Revenue);
+    private sealed record SalesReportReceiptDto(int Id, DateTime OccurredLocal, DateTime OccurredUtc, int ItemCount, decimal Total);
+}

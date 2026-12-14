@@ -1,0 +1,518 @@
+﻿@page "/sales"
+@rendermode InteractiveServer
+@using System.Net.Http.Json
+@using System.Text.Json
+@using GoodPricePos.Api.Contracts
+@inject IHttpClientFactory HttpFactory
+@inject NavigationManager Nav
+
+<div class="mb-4">
+    <h3 class="mb-1 fw-bold">Point of Sale</h3>
+    <div class="text-muted small">Scan a barcode / SKU or type a product name (like "laptop") to pick from results</div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        <div class="pos-card p-3 p-md-4 mb-4">
+            <label class="form-label fw-semibold small text-uppercase text-muted">Scan / Lookup Item</label>
+            <div class="input-group">
+                <input @ref="_scanInput"
+                       class="form-control form-control-lg"
+                       placeholder="Scan barcode / SKU or type item name (e.g. laptop)…"
+                       @bind="_search"
+                       @bind:event="oninput"
+                       @onkeydown="OnSearchKey"
+                       disabled="@_searching" />
+                <button type="button"
+                        class="btn btn-primary px-4"
+                        @onclick="AddBySearch"
+                        disabled="@_searching">
+                    @(_searching ? "Searching…" : "Add / Find")
+                </button>
+                <button type="button"
+                        class="btn btn-outline-secondary px-3"
+                        @onclick="() => OpenPickerAsync(_search)"
+                        disabled="@_searching">
+                    Browse
+                </button>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_searchFeedback))
+            {
+                <div class="alert @_searchFeedbackCss py-2 px-3 mt-3 mb-0 small">@_searchFeedback</div>
+            }
+        </div>
+
+        <div class="pos-card p-3 p-md-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="mb-0 fw-semibold">Current Cart</h5>
+                <span class="text-muted small pos-num">@_cart.Sum(l => l.Quantity) unit(s)</span>
+            </div>
+
+            @if (_cart.Count == 0)
+            {
+                <div class="text-muted py-4 text-center">No items in cart yet. Scan or search above to begin.</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Item</th>
+                                <th style="width: 6.5rem;">Qty</th>
+                                <th class="text-end">Price</th>
+                                <th class="text-end">Subtotal</th>
+                                <th style="width: 3rem;"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var line in _cart)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="fw-medium">@line.Name</div>
+                                        <div class="text-muted small pos-num">@line.BarcodeOrSku</div>
+                                    </td>
+                                    <td>
+                                        <input type="number"
+                                               min="1"
+                                               class="form-control form-control-sm pos-num"
+                                               value="@line.Quantity"
+                                               @onchange="e => SetQty(line, e)" />
+                                    </td>
+                                    <td class="text-end pos-num">@line.UnitPrice.ToString("0.00")</td>
+                                    <td class="text-end fw-semibold pos-num">@((line.Quantity * line.UnitPrice).ToString("0.00"))</td>
+                                    <td class="text-end">
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-danger"
+                                                title="Remove item"
+                                                @onclick="() => _cart.Remove(line)">
+                                            ×
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="pos-card p-4">
+            <h5 class="fw-semibold mb-3">Checkout Summary</h5>
+            <div class="d-flex justify-content-between text-muted mb-2">
+                <span>Line Items</span>
+                <span class="pos-num">@_cart.Count</span>
+            </div>
+            <div class="d-flex justify-content-between align-items-baseline border-top pt-3 mb-4">
+                <span class="fw-semibold">Total Due</span>
+                <span class="fs-3 fw-bold pos-num">@_cart.Sum(l => l.Quantity * l.UnitPrice).ToString("0.00")</span>
+            </div>
+
+            <button type="button"
+                    class="btn btn-success btn-lg w-100"
+                    @onclick="CompleteSale"
+                    disabled="@(_busy || _cart.Count == 0)">
+                @(_busy ? "Processing…" : "Complete Sale")
+            </button>
+
+            @if (!string.IsNullOrWhiteSpace(_message))
+            {
+                <div class="alert @_messageCss mt-3 mb-0 small">@_message</div>
+            }
+        </div>
+    </div>
+</div>
+
+@if (_showPicker)
+{
+    <div class="modal fade show d-block" tabindex="-1" style="background: rgba(15, 23, 42, 0.55);" role="dialog">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow-lg">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0">Select Product</h5>
+                        <small class="text-muted">Click a row or Add to put the item into the cart</small>
+                    </div>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="ClosePicker"></button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="input-group mb-3">
+                        <input @ref="_pickerInput"
+                               type="search"
+                               class="form-control form-control-lg"
+                               placeholder="Type product name, e.g. laptop…"
+                               value="@_pickerQuery"
+                               @oninput="OnPickerInput" />
+                        @if (!string.IsNullOrWhiteSpace(_pickerQuery))
+                        {
+                            <button type="button" class="btn btn-outline-secondary" @onclick="ClearPicker">Clear</button>
+                        }
+                    </div>
+
+                    @if (_pickerLoading)
+                    {
+                        <div class="text-muted py-3">Searching products…</div>
+                    }
+                    else if (_pickerRows.Count == 0)
+                    {
+                        <div class="text-muted py-4 text-center">
+                            @(string.IsNullOrWhiteSpace(_pickerQuery)
+                                ? "Type a keyword like \"laptop\" to view matching items and prices."
+                                : $"No matching items found for \"{_pickerQuery}\".")
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Item</th>
+                                        <th>SKU</th>
+                                        <th class="text-end">Stock</th>
+                                        <th class="text-end">Price</th>
+                                        <th class="text-end" style="width: 5.5rem;"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var item in _pickerRows)
+                                    {
+                                        var outOfStock = item.QuantityOnHand <= 0;
+                                        <tr style="cursor: pointer;" @onclick="() => PickItemAsync(item)">
+                                            <td>
+                                                <div class="fw-medium">@item.Name</div>
+                                                @if (!string.IsNullOrWhiteSpace(item.Barcode))
+                                                {
+                                                    <div class="text-muted small pos-num">@item.Barcode</div>
+                                                }
+                                            </td>
+                                            <td class="text-muted pos-num">@item.InternalSku</td>
+                                            <td class="text-end pos-num">
+                                                <span class="badge rounded-pill @(outOfStock ? "bg-danger-subtle text-danger-emphasis" : "bg-success-subtle text-success-emphasis")">
+                                                    @item.QuantityOnHand
+                                                </span>
+                                            </td>
+                                            <td class="text-end fw-semibold pos-num">@((item.SellPrice ?? 0m).ToString("0.00"))</td>
+                                            <td class="text-end">
+                                                <button type="button"
+                                                        class="btn btn-sm btn-primary"
+                                                        disabled="@outOfStock"
+                                                        @onclick:stopPropagation="true"
+                                                        @onclick="() => PickItemAsync(item)">
+                                                    Add
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ClosePicker">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private record CartLine(string BarcodeOrSku, string Name, int Quantity, decimal UnitPrice);
+
+    private ElementReference _scanInput;
+    private ElementReference _pickerInput;
+
+    private string _search = "";
+    private string? _searchFeedback;
+    private string _searchFeedbackCss = "alert-warning";
+    private string? _message;
+    private string _messageCss = "alert-info";
+    private bool _searching;
+    private bool _busy;
+    private readonly List<CartLine> _cart = new();
+
+    private bool _showPicker;
+    private string _pickerQuery = "";
+    private bool _pickerLoading;
+    private List<StockRow> _pickerRows = new();
+
+    private static bool LooksLikeJson(string body)
+    {
+        var trimmed = body.TrimStart();
+        return trimmed.StartsWith('{') || trimmed.StartsWith('[');
+    }
+
+    private static string TruncatePreview(string body, int maxLength = 160) =>
+        string.IsNullOrWhiteSpace(body)
+            ? "(empty response)"
+            : (body.Length > maxLength ? body[..maxLength] + "…" : body);
+
+    private async Task OnSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await AddBySearch();
+    }
+
+    private async Task AddBySearch()
+    {
+        if (_searching) return;
+
+        if (string.IsNullOrWhiteSpace(_search))
+        {
+            _searchFeedback = "Enter or scan a barcode, SKU, or item name first.";
+            _searchFeedbackCss = "alert-warning";
+            return;
+        }
+
+        var term = _search.Trim();
+        _searching = true;
+        _searchFeedback = $"Searching for '{term}'…";
+        _searchFeedbackCss = "alert-info";
+
+        try
+        {
+            var rows = await FetchSearchRowsAsync(term);
+            if (rows is null || rows.Count == 0)
+            {
+                if (_searchFeedbackCss != "alert-danger")
+                {
+                    _searchFeedback = $"No match found for '{term}'.";
+                    _searchFeedbackCss = "alert-warning";
+                }
+                return;
+            }
+
+            // Exact barcode or SKU match adds straight to cart (normal scanner behavior)
+            var exactCodeMatch = rows.FirstOrDefault(r =>
+                string.Equals(r.Barcode, term, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(r.InternalSku, term, StringComparison.OrdinalIgnoreCase));
+
+            if (exactCodeMatch is not null)
+            {
+                TryAddStockItemToCart(exactCodeMatch);
+                return;
+            }
+
+            // If a keyword search returns multiple items (e.g. "laptop"), open the picker popup
+            if (rows.Count > 1)
+            {
+                _searchFeedback = null;
+                await OpenPickerWithRowsAsync(term, rows);
+                return;
+            }
+
+            // Single item match by name
+            TryAddStockItemToCart(rows[0]);
+        }
+        catch (Exception ex)
+        {
+            _searchFeedback = $"Search error: {ex.GetType().Name} — {ex.Message}";
+            _searchFeedbackCss = "alert-danger";
+        }
+        finally
+        {
+            _searching = false;
+        }
+    }
+
+    private async Task OpenPickerAsync(string initialQuery)
+    {
+        var term = (initialQuery ?? "").Trim();
+        List<StockRow> rows = new();
+
+        if (!string.IsNullOrWhiteSpace(term))
+        {
+            _searching = true;
+            try
+            {
+                rows = await FetchSearchRowsAsync(term) ?? new();
+            }
+            catch
+            {
+                rows = new();
+            }
+            finally
+            {
+                _searching = false;
+            }
+        }
+
+        await OpenPickerWithRowsAsync(term, rows);
+    }
+
+    private async Task OpenPickerWithRowsAsync(string query, List<StockRow> rows)
+    {
+        _pickerQuery = query;
+        _pickerRows = rows;
+        _showPicker = true;
+        await Task.Yield();
+        try { await _pickerInput.FocusAsync(); } catch { }
+    }
+
+    private void ClosePicker()
+    {
+        _showPicker = false;
+    }
+
+    private async Task ClearPicker()
+    {
+        _pickerQuery = "";
+        _pickerRows = new();
+        await Task.Yield();
+        try { await _pickerInput.FocusAsync(); } catch { }
+    }
+
+    private async Task OnPickerInput(ChangeEventArgs e)
+    {
+        _pickerQuery = e.Value?.ToString() ?? "";
+        var term = _pickerQuery.Trim();
+
+        if (string.IsNullOrWhiteSpace(term))
+        {
+            _pickerRows = new();
+            return;
+        }
+
+        _pickerLoading = true;
+        try
+        {
+            _pickerRows = await FetchSearchRowsAsync(term) ?? new();
+        }
+        catch
+        {
+            _pickerRows = new();
+        }
+        finally
+        {
+            _pickerLoading = false;
+        }
+    }
+
+    private async Task PickItemAsync(StockRow item)
+    {
+        TryAddStockItemToCart(item);
+        _showPicker = false;
+        await Task.Yield();
+        try { await _scanInput.FocusAsync(); } catch { }
+    }
+
+    private void TryAddStockItemToCart(StockRow item)
+    {
+        var key = item.Barcode ?? item.InternalSku;
+
+        if (item.QuantityOnHand <= 0)
+        {
+            _searchFeedback = $"{item.Name} ({key}) has 0 stock on hand.";
+            _searchFeedbackCss = "alert-warning";
+            return;
+        }
+
+        var idx = _cart.FindIndex(l => l.BarcodeOrSku == key);
+        var newQty = idx >= 0 ? _cart[idx].Quantity + 1 : 1;
+
+        if (newQty > item.QuantityOnHand)
+        {
+            _searchFeedback = $"Only {item.QuantityOnHand} of {item.Name} available in stock.";
+            _searchFeedbackCss = "alert-warning";
+            return;
+        }
+
+        if (idx >= 0)
+            _cart[idx] = _cart[idx] with { Quantity = newQty };
+        else
+            _cart.Add(new CartLine(key, item.Name, 1, item.SellPrice ?? 0m));
+
+        _search = "";
+        _searchFeedback = $"Added {item.Name} (Qty in cart: {newQty}).";
+        _searchFeedbackCss = "alert-success";
+    }
+
+    private async Task<List<StockRow>?> FetchSearchRowsAsync(string term)
+    {
+        var http = HttpFactory.CreateClient("local");
+        var url = $"api/stock/search?q={Uri.EscapeDataString(term)}";
+        var uri = Nav.ToAbsoluteUri(url);
+        using var resp = await http.GetAsync(uri);
+        var body = await resp.Content.ReadAsStringAsync();
+
+        if (!resp.IsSuccessStatusCode || !LooksLikeJson(body))
+        {
+            _searchFeedback = $"Search failed (HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}) at {uri}: {TruncatePreview(body)}";
+            _searchFeedbackCss = "alert-danger";
+            return null;
+        }
+
+        return JsonSerializer.Deserialize<List<StockRow>>(body, JsonOptions);
+    }
+
+    private void SetQty(CartLine line, ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        if (!int.TryParse(raw, out var qty) || qty < 1)
+        {
+            _cart.Remove(line);
+            return;
+        }
+        var idx = _cart.IndexOf(line);
+        if (idx >= 0) _cart[idx] = line with { Quantity = qty };
+    }
+
+    private async Task CompleteSale()
+    {
+        _busy = true;
+        _message = null;
+
+        try
+        {
+            var http = HttpFactory.CreateClient("local");
+            var req = new SaleRequest(_cart
+                .Select(l => new SaleLineRequest(l.BarcodeOrSku, l.Quantity))
+                .ToList());
+
+            using var resp = await http.PostAsJsonAsync(Nav.ToAbsoluteUri("api/sales"), req);
+            var body = await resp.Content.ReadAsStringAsync();
+
+            if (!LooksLikeJson(body))
+            {
+                _message = $"Failed (HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}): {TruncatePreview(body)}";
+                _messageCss = "alert-danger";
+                return;
+            }
+
+            var result = JsonSerializer.Deserialize<SaleResult>(body, JsonOptions);
+
+            if (result?.Ok == true)
+            {
+                _message = $"Sale #{result.SaleId} — {result.Total:0.00}. Receipt sent — check printer.";
+                _messageCss = "alert-success";
+                _cart.Clear();
+                _searchFeedback = null;
+            }
+            else
+            {
+                _message = $"Failed: {result?.Error ?? $"HTTP {(int)resp.StatusCode}"}";
+                _messageCss = "alert-danger";
+            }
+        }
+        catch (Exception ex)
+        {
+            _message = $"Network error: {ex.Message}";
+            _messageCss = "alert-danger";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
